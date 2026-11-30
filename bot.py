@@ -4,17 +4,6 @@ import gspread
 from gspread.utils import rowcol_to_a1
 from google.oauth2.service_account import Credentials
 import telebot
-
-# ================= কনফিগারেশন =================
-BOT_TOKEN = "YOUR_TELEGRAM_BOT_TOKEN"       # @BotFather থেকে পাওয়া বট টোকেন
-SPREADSHEET_ID = "YOUR_GOOGLE_SHEET_ID"     # Google Sheet URL-এর /d/.../ এর ভেতরের ID
-WORKSHEET_NAME = "Sheet1"                   # আপনার ট্যাবের নাম
-SERVICE_ACCOUNT_FILE = "service_account.json"
-
-# সিকিউরিটি: চাইলে আপনার টেলিগ্রাম ইউজার আইডি বসান (/myid লিখে জানতে পারবেন), খালি রাখলে সবাই ব্যবহার করতে পারবে
-ALLOWED_USER_IDS = []  # উদাহরণ: [123456789]
-# ==============================================
-
 SCOPES = [
     "https://www.googleapis.com/auth/spreadsheets",
     "https://www.googleapis.com/auth/drive",
