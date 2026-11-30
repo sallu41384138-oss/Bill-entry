@@ -1,9 +1,29 @@
 from datetime import datetime
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import html
+import json
+import os
+import threading
+from dotenv import load_dotenv
 import gspread
 from gspread.utils import rowcol_to_a1
 from google.oauth2.service_account import Credentials
 import telebot
+
+load_dotenv()
+
+BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
+SPREADSHEET_ID = os.getenv("SPREADSHEET_ID", "").strip()
+WORKSHEET_NAME = os.getenv("WORKSHEET_NAME", "Sheet1").strip()
+GOOGLE_CREDENTIALS_JSON = os.getenv("GOOGLE_CREDENTIALS_JSON", "").strip()
+SERVICE_ACCOUNT_FILE = "service_account.json"
+
+raw_ids = os.getenv("ALLOWED_USER_IDS", "")
+ALLOWED_USER_IDS = [int(x.strip()) for x in raw_ids.split(",") if x.strip().isdigit()]
+
+if not BOT_TOKEN or not SPREADSHEET_ID:
+    raise RuntimeError("BOT_TOKEN এবং SPREADSHEET_ID অবশ্যই .env বা Render Environment-এ সেট করতে হবে!")
+
 SCOPES = [
     "https://www.googleapis.com/auth/spreadsheets",
     "https://www.googleapis.com/auth/drive",
@@ -46,7 +66,12 @@ pending_customer = {}
 
 
 def get_sheet():
-    creds = Credentials.from_service_account_file(SERVICE_ACCOUNT_FILE, scopes=SCOPES)
+    if GOOGLE_CREDENTIALS_JSON:
+        raw_json = GOOGLE_CREDENTIALS_JSON.strip().strip("'")
+        creds_info = json.loads(raw_json, strict=False)
+        creds = Credentials.from_service_account_info(creds_info, scopes=SCOPES)
+    else:
+        creds = Credentials.from_service_account_file(SERVICE_ACCOUNT_FILE, scopes=SCOPES)
     client = gspread.authorize(creds)
     return client.open_by_key(SPREADSHEET_ID).worksheet(WORKSHEET_NAME)
 
@@ -80,9 +105,6 @@ def build_id_row_map(ws):
 
 
 def process_batch_entries(ws, items):
-    """
-    একসাথে ১টি বা একাধিক বিল batch_update দিয়ে দ্রুত শিটে এন্ট্রি করে।
-    """
     all_rows = ws.get_all_values()
     id_to_row = {}
     for idx, row in enumerate(all_rows):
@@ -154,7 +176,7 @@ def send_help(message):
         f"• নাম বা ফোন দিয়ে খুঁজতে: <code>/find arafat</code>\n"
         f"• চলমান এন্ট্রি বাতিল করতে: <code>/cancel</code>\n"
         f"• আপনার টেলিগ্রাম আইডি জানতে: <code>/myid</code>",
-        parse_mode="HTML"
+        parse_mode="HTML",
     )
 
 
@@ -163,7 +185,7 @@ def send_my_id(message):
     bot.reply_to(
         message,
         f"আপনার টেলিগ্রাম ইউজার আইডি: <code>{message.from_user.id}</code>",
-        parse_mode="HTML"
+        parse_mode="HTML",
     )
 
 
@@ -186,7 +208,7 @@ def set_month(message):
         bot.reply_to(
             message,
             f"📅 এখন চালু আছে: <b>{MONTH_NAMES[m_col]}</b>\nপরিবর্তন করতে লিখুন: <code>/month dec</code>",
-            parse_mode="HTML"
+            parse_mode="HTML",
         )
         return
 
@@ -194,7 +216,7 @@ def set_month(message):
     if key not in MONTH_COLUMNS:
         bot.reply_to(
             message,
-            "❌ ভুল মাস দিয়েছেন! সঠিকভাবে লিখুন: jan, feb, mar, apr, may, jun, jul, aug, sep, oct, nov, dec"
+            "❌ ভুল মাস দিয়েছেন! সঠিকভাবে লিখুন: jan, feb, mar, apr, may, jun, jul, aug, sep, oct, nov, dec",
         )
         return
 
@@ -202,7 +224,7 @@ def set_month(message):
     bot.reply_to(
         message,
         f"✅ চালু মাস পরিবর্তন হয়েছে: <b>{MONTH_NAMES[MONTH_COLUMNS[key]]}</b>",
-        parse_mode="HTML"
+        parse_mode="HTML",
     )
 
 
@@ -237,12 +259,11 @@ def find_customer(message):
         else:
             bot.reply_to(message, "❌ এই নামে বা নম্বরে কোনো কাস্টমার শিটে পাওয়া যায়নি।")
     except Exception as e:
-        bot.reply_to(message, f"⚠️ সমস্যা হয়েছে: {e}")
+        bot.reply_to(message, f"⚠️ সমস্যা হয়েছে: {html.escape(str(e))}", parse_mode="HTML")
 
 
 @bot.message_handler(commands=["multi"])
 def multi_command(message):
-    """ব্যবহার: /multi 500 28401 28402 28403"""
     if not is_authorized(message):
         bot.reply_to(message, "⛔ আপনার অনুমতি নেই।")
         return
@@ -251,7 +272,7 @@ def multi_command(message):
         bot.reply_to(
             message,
             "⚠️ সঠিক নিয়মে লিখুন:\n<code>/multi 500 28401 28402 28403</code>",
-            parse_mode="HTML"
+            parse_mode="HTML",
         )
         return
 
@@ -266,7 +287,7 @@ def multi_command(message):
         reply = process_batch_entries(ws, items)
         bot.reply_to(message, reply, parse_mode="HTML")
     except Exception as e:
-        bot.reply_to(message, f"⚠️ শিটে আপডেট করতে সমস্যা হয়েছে: {e}")
+        bot.reply_to(message, f"⚠️ শিটে আপডেট করতে সমস্যা হয়েছে: {html.escape(str(e))}", parse_mode="HTML")
 
 
 @bot.message_handler(func=lambda m: True)
@@ -286,7 +307,6 @@ def handle_entry_text(message):
     try:
         ws = get_sheet()
 
-        # ১) মাল্টি-লাইন এন্ট্রি অথবা ১ লাইনে স্পেস/কমা সহ এন্ট্রি
         if len(lines) > 1 or len(lines[0].split()) >= 2 or "," in lines[0]:
             items = []
             bad_lines = []
@@ -311,7 +331,7 @@ def handle_entry_text(message):
                 bot.reply_to(
                     message,
                     "❌ ফরম্যাট সঠিক নয়!\nসঠিক নিয়ম: <code>28401 500</code> অথবা প্রতি লাইনে একটি করে লিখুন।",
-                    parse_mode="HTML"
+                    parse_mode="HTML",
                 )
                 return
 
@@ -322,7 +342,6 @@ def handle_entry_text(message):
             bot.reply_to(message, reply, parse_mode="HTML")
             return
 
-        # ২) ২-ধাপ এন্ট্রি: কাস্টমার আগে সিলেক্ট করা থাকলে এখন শুধু বিলের টাকা এন্ট্রি হবে
         single_token = lines[0]
         if chat_id in pending_customer:
             info = pending_customer.pop(chat_id)
@@ -330,7 +349,6 @@ def handle_entry_text(message):
             bot.reply_to(message, reply, parse_mode="HTML")
             return
 
-        # ৩) সিঙ্গেল আইডি/আইপি খোঁজা (২-ধাপের প্রথম ধাপ)
         id_map = build_id_row_map(ws)
         row_num = id_map.get(single_token)
         if not row_num:
@@ -338,7 +356,7 @@ def handle_entry_text(message):
                 message,
                 f"❌ আইডি/আইপি '<b>{html.escape(single_token)}</b>' শিটে পাওয়া যায়নি।\n"
                 f"নাম বা মোবাইল দিয়ে খুঁজতে লিখুন: <code>/find নাম</code>",
-                parse_mode="HTML"
+                parse_mode="HTML",
             )
             return
 
@@ -346,7 +364,11 @@ def handle_entry_text(message):
         name = html.escape(row_vals[2]) if len(row_vals) > 2 else "নাম নেই"
         mob = html.escape(row_vals[3]) if len(row_vals) > 3 else "নম্বর নেই"
         addr = html.escape(row_vals[4]) if len(row_vals) > 4 else "ঠিকানা নেই"
-        curr = html.escape(row_vals[default_col - 1]) if len(row_vals) >= default_col and row_vals[default_col - 1] else "ফাঁকা"
+        curr = (
+            html.escape(row_vals[default_col - 1])
+            if len(row_vals) >= default_col and row_vals[default_col - 1]
+            else "ফাঁকা"
+        )
 
         pending_customer[chat_id] = {"row": row_num, "id": single_token}
         bot.reply_to(
@@ -357,11 +379,29 @@ def handle_entry_text(message):
             f"📍 <b>ঠিকানা:</b> {addr}\n"
             f"📅 <b>{MONTH_NAMES[default_col]} বিল:</b> {curr}\n\n"
             f"👉 এখন শুধু বিলের টাকা লিখুন (যেমন: <code>500</code>) অথবা বাতিল করতে <code>/cancel</code> লিখুন:",
-            parse_mode="HTML"
+            parse_mode="HTML",
         )
     except Exception as e:
         bot.reply_to(message, f"⚠️ সমস্যা হয়েছে: {html.escape(str(e))}", parse_mode="HTML")
 
 
-print("বাংলা টেলিগ্রাম বিল এন্ট্রি বট চালু হয়েছে...")
-bot.infinity_polling()
+class HealthHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"Telegram Bill Bot is running!")
+
+    def log_message(self, format, *args):
+        return
+
+
+def start_health_server():
+    port = int(os.getenv("PORT", "10000"))
+    server = HTTPServer(("0.0.0.0", port), HealthHandler)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    threading.Thread(target=start_health_server, daemon=True).start()
+    print("বাংলা টেলিগ্রাম বিল এন্ট্রি বট চালু হয়েছে...")
+    bot.infinity_polling(timeout=30, long_polling_timeout=30)
