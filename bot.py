@@ -4,6 +4,7 @@ import html
 import json
 import os
 import threading
+import traceback
 from dotenv import load_dotenv
 import gspread
 from gspread.utils import rowcol_to_a1
@@ -63,6 +64,11 @@ MONTH_NAMES = {
 bot = telebot.TeleBot(BOT_TOKEN)
 user_month_col = {}
 pending_customer = {}
+
+
+def log_error(tag, exc):
+    print(f"[{tag}] {repr(exc)}", flush=True)
+    traceback.print_exc()
 
 
 def get_sheet():
@@ -152,6 +158,7 @@ def process_batch_entries(ws, items):
 
 @bot.message_handler(commands=["start", "help"])
 def send_help(message):
+    print(f"[CMD /start] from user={message.from_user.id}", flush=True)
     if not is_authorized(message):
         bot.reply_to(message, "⛔ আপনার এই বট ব্যবহার করার অনুমতি নেই।")
         return
@@ -182,6 +189,7 @@ def send_help(message):
 
 @bot.message_handler(commands=["myid"])
 def send_my_id(message):
+    print(f"[CMD /myid] from user={message.from_user.id}", flush=True)
     bot.reply_to(
         message,
         f"আপনার টেলিগ্রাম ইউজার আইডি: <code>{message.from_user.id}</code>",
@@ -230,6 +238,7 @@ def set_month(message):
 
 @bot.message_handler(commands=["find"])
 def find_customer(message):
+    print(f"[CMD /find] text={message.text!r}", flush=True)
     if not is_authorized(message):
         bot.reply_to(message, "⛔ আপনার অনুমতি নেই।")
         return
@@ -259,11 +268,13 @@ def find_customer(message):
         else:
             bot.reply_to(message, "❌ এই নামে বা নম্বরে কোনো কাস্টমার শিটে পাওয়া যায়নি।")
     except Exception as e:
-        bot.reply_to(message, f"⚠️ সমস্যা হয়েছে: {html.escape(str(e))}", parse_mode="HTML")
+        log_error("FIND_ERROR", e)
+        bot.reply_to(message, f"⚠️ সমস্যা হয়েছে: {repr(e)}", parse_mode=None)
 
 
 @bot.message_handler(commands=["multi"])
 def multi_command(message):
+    print(f"[CMD /multi] text={message.text!r}", flush=True)
     if not is_authorized(message):
         bot.reply_to(message, "⛔ আপনার অনুমতি নেই।")
         return
@@ -287,11 +298,13 @@ def multi_command(message):
         reply = process_batch_entries(ws, items)
         bot.reply_to(message, reply, parse_mode="HTML")
     except Exception as e:
-        bot.reply_to(message, f"⚠️ শিটে আপডেট করতে সমস্যা হয়েছে: {html.escape(str(e))}", parse_mode="HTML")
+        log_error("MULTI_ERROR", e)
+        bot.reply_to(message, f"⚠️ শিটে আপডেট করতে সমস্যা হয়েছে: {repr(e)}", parse_mode=None)
 
 
 @bot.message_handler(func=lambda m: True)
 def handle_entry_text(message):
+    print(f"[ENTRY_TEXT] text={message.text!r}", flush=True)
     if not is_authorized(message):
         bot.reply_to(message, "⛔ আপনার এই বট ব্যবহার করার অনুমতি নেই।")
         return
@@ -382,7 +395,8 @@ def handle_entry_text(message):
             parse_mode="HTML",
         )
     except Exception as e:
-        bot.reply_to(message, f"⚠️ সমস্যা হয়েছে: {html.escape(str(e))}", parse_mode="HTML")
+        log_error("ENTRY_ERROR", e)
+        bot.reply_to(message, f"⚠️ সমস্যা হয়েছে: {repr(e)}", parse_mode=None)
 
 
 class HealthHandler(BaseHTTPRequestHandler):
@@ -403,5 +417,5 @@ def start_health_server():
 
 if __name__ == "__main__":
     threading.Thread(target=start_health_server, daemon=True).start()
-    print("বাংলা টেলিগ্রাম বিল এন্ট্রি বট চালু হয়েছে...")
+    print("বাংলা টেলিগ্রাম বিল এন্ট্রি বট চালু হয়েছে...", flush=True)
     bot.infinity_polling(skip_pending=True, timeout=30, long_polling_timeout=30)
