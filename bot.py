@@ -404,4 +404,4 @@ def start_health_server():
 if __name__ == "__main__":
     threading.Thread(target=start_health_server, daemon=True).start()
     print("বাংলা টেলিগ্রাম বিল এন্ট্রি বট চালু হয়েছে...")
-    bot.infinity_polling(timeout=30, long_polling_timeout=30)
+    bot.infinity_polling(skip_pending=True, timeout=30, long_polling_timeout=30)
